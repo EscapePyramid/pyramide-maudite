@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { enigmasData } from "@/lib/enigmas-data"
 import { generateFloorToken } from "@/lib/utils"
-import { useSearchParams } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import QrCode from "@/components/qr-code"
 
 interface EnigmaDisplayProps {
@@ -16,17 +16,28 @@ interface EnigmaDisplayProps {
 }
 
 export default function EnigmaDisplay({ floor, onEnigmaComplete }: EnigmaDisplayProps) {
+  const router = useRouter()
   const [currentEnigmaIndex, setCurrentEnigmaIndex] = useState(0)
   const [userAnswer, setUserAnswer] = useState("")
   const [showHint, setShowHint] = useState(false)
   const [completedEnigmas, setCompletedEnigmas] = useState<number[]>([])
   const searchParams = useSearchParams()
   const gameCode = searchParams.get("code") || ""
+  const urlEnigmaId = searchParams.get("enigmaId")
   const [attempts, setAttempts] = useState<Record<number, number>>({})
   const [startTimes, setStartTimes] = useState<Record<number, number>>({})
 
   const floorEnigmas = enigmasData[floor] || []
   const currentEnigma = floorEnigmas[currentEnigmaIndex]
+
+  // Si enigmaId est fourni via l'URL, positionner l'index sur cette énigme
+  // Note: on utilise id exact (pas l'index) pour robustesse
+  if (urlEnigmaId && floorEnigmas.length > 0) {
+    const idx = floorEnigmas.findIndex((e) => String(e.id) === urlEnigmaId)
+    if (idx >= 0 && idx !== currentEnigmaIndex) {
+      setCurrentEnigmaIndex(idx)
+    }
+  }
 
   if (!currentEnigma) {
     const nextFloor = floor + 1
@@ -96,9 +107,15 @@ export default function EnigmaDisplay({ floor, onEnigmaComplete }: EnigmaDisplay
         )
       } catch {}
 
-      // Move to next enigma
+      // Move to next enigma (navigue via URL si possible)
       if (currentEnigmaIndex < floorEnigmas.length - 1) {
-        setCurrentEnigmaIndex(currentEnigmaIndex + 1)
+        const next = floorEnigmas[currentEnigmaIndex + 1]
+        if (gameCode) {
+          const base = typeof window !== 'undefined' ? window.location.origin : ''
+          router.push(`${base}/game/${gameCode}/floor/${floor}/enigma/${next.id}?player=${encodeURIComponent(searchParams.get("player") || "Joueur")}`)
+        } else {
+          setCurrentEnigmaIndex(currentEnigmaIndex + 1)
+        }
         setUserAnswer("")
         setShowHint(false)
       }

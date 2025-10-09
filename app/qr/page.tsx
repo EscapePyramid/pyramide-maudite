@@ -6,19 +6,22 @@ import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import QrCode from "@/components/qr-code"
+import { enigmasData } from "@/lib/enigmas-data"
 import { generateFloorToken } from "@/lib/utils"
 
 export default function QrPage() {
   const router = useRouter()
   const [code, setCode] = useState("")
   const [player, setPlayer] = useState("")
-  const [floor, setFloor] = useState(2)
+  const [floor, setFloor] = useState(1)
+  const [enigmaId, setEnigmaId] = useState<number | null>(null)
+  const [baseUrl, setBaseUrl] = useState<string>(typeof window !== 'undefined' ? window.location.origin : 'http://pyramide.local')
 
   const token = code && floor ? generateFloorToken(code, floor) : ""
   const url = code
-    ? `${typeof window !== 'undefined' ? window.location.origin : ''}/game/${code}?player=${encodeURIComponent(
-        player || 'Joueur',
-      )}&token=${token}`
+    ? enigmaId
+      ? `${baseUrl}/game/${code}/floor/${floor}/enigma/${enigmaId}?player=${encodeURIComponent(player || 'Joueur')}`
+      : `${baseUrl}/game/${code}?player=${encodeURIComponent(player || 'Joueur')}&token=${token}`
     : ""
 
   return (
@@ -42,6 +45,33 @@ export default function QrPage() {
             <div className="space-y-2">
               <label className="text-[#C2B280] text-sm" htmlFor="floor">Étage</label>
               <Input id="floor" type="number" min={1} max={3} value={floor} onChange={(e) => setFloor(Number(e.target.value))} className="bg-[#1A1A1A] border-[#8B7355] text-[#F5E6D3]" />
+            </div>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <label className="text-[#C2B280] text-sm" htmlFor="base">Base URL (local)</label>
+              <Input id="base" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="bg-[#1A1A1A] border-[#8B7355] text-[#F5E6D3]" />
+            </div>
+            <div className="space-y-2">
+              <label className="text-[#C2B280] text-sm" htmlFor="enigma">Énigme (optionnel)</label>
+              <select
+                id="enigma"
+                className="w-full bg-[#1A1A1A] border-[#8B7355] text-[#F5E6D3] rounded-md p-2"
+                value={enigmaId ?? ''}
+                onChange={(e) => setEnigmaId(e.target.value ? Number(e.target.value) : null)}
+              >
+                <option value="">(Aucune - QR Accueil/Token)</option>
+                {Object.entries(enigmasData).map(([f, list]) => (
+                  <optgroup key={f} label={`Étage ${f}`}>
+                    {list.map((e) => (
+                      <option key={e.id} value={e.id}>
+                        #{e.id} - {e.question.slice(0, 40)}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
             </div>
           </div>
 

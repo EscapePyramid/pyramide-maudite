@@ -83,8 +83,9 @@ jest.cache/
 # ====================================
 # PNPM
 .pnpm-store/
+pnpm-lock.yaml
 # NPM
-package-lock.json
+# (Keep package-lock.json tracked)
 # Yarn
 yarn.lock
 

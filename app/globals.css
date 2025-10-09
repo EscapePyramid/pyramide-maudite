@@ -197,3 +197,17 @@ body {
 .danger-pulse {
   animation: pulse-danger 1s ease-in-out infinite;
 }
+
+/* Side red bars when time is critical */
+.danger-pulse::before,
+.danger-pulse::after {
+  content: "";
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  pointer-events: none;
+  z-index: 40;
+}
+.danger-pulse::before { left: 0; background-color: rgba(239, 68, 68, 0.4); }
+.danger-pulse::after { right: 0; background-color: rgba(239, 68, 68, 0.4); }

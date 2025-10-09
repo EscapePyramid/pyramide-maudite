@@ -6,6 +6,9 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { enigmasData } from "@/lib/enigmas-data"
+import { generateFloorToken } from "@/lib/utils"
+import { useSearchParams } from "next/navigation"
+import QrCode from "@/components/qr-code"
 
 interface EnigmaDisplayProps {
   floor: number
@@ -17,17 +20,44 @@ export default function EnigmaDisplay({ floor, onEnigmaComplete }: EnigmaDisplay
   const [userAnswer, setUserAnswer] = useState("")
   const [showHint, setShowHint] = useState(false)
   const [completedEnigmas, setCompletedEnigmas] = useState<number[]>([])
+  const searchParams = useSearchParams()
+  const gameCode = searchParams.get("code") || ""
+  const [attempts, setAttempts] = useState<Record<number, number>>({})
+  const [startTimes, setStartTimes] = useState<Record<number, number>>({})
 
   const floorEnigmas = enigmasData[floor] || []
   const currentEnigma = floorEnigmas[currentEnigmaIndex]
 
   if (!currentEnigma) {
+    const nextFloor = floor + 1
+    const token = nextFloor <= 3 && gameCode ? generateFloorToken(gameCode, nextFloor) : ""
     return (
       <Card className="egyptian-border bg-gradient-to-b from-[#2D2416] to-[#1A1A1A] p-8 text-center">
         <div className="space-y-4">
           <div className="text-6xl">🎉</div>
           <h2 className="text-3xl font-bold text-[#D4AF37]">Étage {floor} terminé !</h2>
           <p className="text-[#C2B280]">Passez à l'étage suivant en scannant le QR code correspondant.</p>
+          {token && (
+            <div className="space-y-2">
+              <div className="text-sm text-[#8B7355]">Token d'accès étage {nextFloor}</div>
+              <div className="font-mono text-lg text-[#D4AF37]">{token}</div>
+              <Button
+                onClick={() => navigator.clipboard.writeText(token)}
+                className="bg-[#4A90E2] hover:bg-[#3A7BC8] text-white"
+              >
+                Copier le token
+              </Button>
+              {gameCode && (
+                <div className="pt-2 flex flex-col items-center gap-2">
+                  <QrCode
+                    data={`${typeof window !== 'undefined' ? window.location.origin : ''}/game/${gameCode}?token=${token}`}
+                    alt={`QR étage ${nextFloor}`}
+                  />
+                  <div className="text-xs text-[#8B7355]">Scannez pour ouvrir l’étage {nextFloor}</div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </Card>
     )
@@ -44,6 +74,28 @@ export default function EnigmaDisplay({ floor, onEnigmaComplete }: EnigmaDisplay
       // Show success message
       alert(`✅ Correct ! ${currentEnigma.explanation}`)
 
+      // Metrics: enregistrer durée et tentatives
+      try {
+        const storageKey = `pyramide-game-${gameCode}`
+        const raw = localStorage.getItem(storageKey)
+        const state = raw ? JSON.parse(raw) : {}
+        const st = startTimes[currentEnigma.id] || Date.now()
+        const durationSec = Math.max(0, Math.round((Date.now() - st) / 1000))
+        const attemptsCount = (attempts[currentEnigma.id] || 0) + 1
+        const entry = {
+          enigmaId: currentEnigma.id,
+          floor,
+          attempts: attemptsCount,
+          durationSec,
+          timestamp: Date.now(),
+        }
+        const nextMetrics = Array.isArray(state.metrics) ? [...state.metrics, entry] : [entry]
+        localStorage.setItem(
+          storageKey,
+          JSON.stringify({ ...state, metrics: nextMetrics })
+        )
+      } catch {}
+
       // Move to next enigma
       if (currentEnigmaIndex < floorEnigmas.length - 1) {
         setCurrentEnigmaIndex(currentEnigmaIndex + 1)
@@ -52,6 +104,7 @@ export default function EnigmaDisplay({ floor, onEnigmaComplete }: EnigmaDisplay
       }
     } else {
       alert("❌ Réponse incorrecte. Réessayez !")
+      setAttempts((prev) => ({ ...prev, [currentEnigma.id]: (prev[currentEnigma.id] || 0) + 1 }))
     }
   }
 

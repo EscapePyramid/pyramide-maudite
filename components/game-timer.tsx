@@ -14,8 +14,14 @@ export default function GameTimer({ timeRemaining, totalTime }: GameTimerProps) 
   const isCritical = timeRemaining < 60 // Moins de 1 minute
 
   return (
-    <div className={`flex items-center gap-4 ${isCritical ? "danger-pulse" : ""}`}>
-      <div className="text-right">
+    <div
+      className={`flex items-center gap-4 ${isCritical ? "danger-pulse" : ""}`}
+      role="timer"
+      aria-live="polite"
+      aria-atomic="true"
+      aria-label="Temps restant"
+    >
+      <div className="text-right" aria-hidden>
         <div
           className={`text-3xl font-mono font-bold ${
             isCritical ? "text-red-500" : isUrgent ? "text-orange-500" : "text-[#D4AF37]"

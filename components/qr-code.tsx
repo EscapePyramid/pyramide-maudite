@@ -12,5 +12,3 @@ interface QrCodeProps {
 export default function QrCode({ data, size = 240, className, alt = "QR code" }: QrCodeProps) {
   return <QRCodeCanvas value={data} size={size} className={className} aria-label={alt} />
 }
-
-

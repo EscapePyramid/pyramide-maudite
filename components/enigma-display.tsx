@@ -1,47 +1,74 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { enigmasData } from "@/lib/enigmas-data"
 import { generateFloorToken } from "@/lib/utils"
-import { useRouter, useSearchParams } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import QrCode from "@/components/qr-code"
+import type { EnigmaMetric } from "@/components/metrics-dashboard"
 
 interface EnigmaDisplayProps {
+  code: string
   floor: number
-  onEnigmaComplete: (enigmaId: number) => void
+  onMetricRecorded: (metric: EnigmaMetric) => void
 }
 
-export default function EnigmaDisplay({ floor, onEnigmaComplete }: EnigmaDisplayProps) {
+export default function EnigmaDisplay({ code, floor, onMetricRecorded }: EnigmaDisplayProps) {
   const router = useRouter()
+  const pathname = usePathname()
   const [currentEnigmaIndex, setCurrentEnigmaIndex] = useState(0)
   const [userAnswer, setUserAnswer] = useState("")
   const [showHint, setShowHint] = useState(false)
-  const [completedEnigmas, setCompletedEnigmas] = useState<number[]>([])
   const searchParams = useSearchParams()
-  const gameCode = searchParams.get("code") || ""
+  const playerQuery = searchParams.get("player") || "Joueur"
   const urlEnigmaId = searchParams.get("enigmaId")
   const [attempts, setAttempts] = useState<Record<number, number>>({})
   const [startTimes, setStartTimes] = useState<Record<number, number>>({})
+  const [completedEnigmas, setCompletedEnigmas] = useState<number[]>([])
 
-  const floorEnigmas = enigmasData[floor] || []
+  const floorEnigmas = useMemo(() => enigmasData[floor] || [], [floor])
   const currentEnigma = floorEnigmas[currentEnigmaIndex]
 
-  // Si enigmaId est fourni via l'URL, positionner l'index sur cette énigme
-  // Note: on utilise id exact (pas l'index) pour robustesse
-  if (urlEnigmaId && floorEnigmas.length > 0) {
+  useEffect(() => {
+    if (!urlEnigmaId) {
+      setCurrentEnigmaIndex(0)
+      return
+    }
     const idx = floorEnigmas.findIndex((e) => String(e.id) === urlEnigmaId)
-    if (idx >= 0 && idx !== currentEnigmaIndex) {
+    if (idx >= 0) {
       setCurrentEnigmaIndex(idx)
     }
-  }
+  }, [urlEnigmaId, floorEnigmas])
+
+  useEffect(() => {
+    setUserAnswer("")
+    setShowHint(false)
+  }, [currentEnigmaIndex, floor])
+
+  useEffect(() => {
+    setCompletedEnigmas([])
+    setAttempts({})
+    setStartTimes({})
+    setCurrentEnigmaIndex(0)
+    setUserAnswer("")
+    setShowHint(false)
+  }, [floor])
+
+  useEffect(() => {
+    if (!currentEnigma) return
+    setStartTimes((prev) => {
+      if (prev[currentEnigma.id]) return prev
+      return { ...prev, [currentEnigma.id]: Date.now() }
+    })
+  }, [currentEnigma])
 
   if (!currentEnigma) {
     const nextFloor = floor + 1
-    const token = nextFloor <= 3 && gameCode ? generateFloorToken(gameCode, nextFloor) : ""
+    const token = nextFloor <= 3 && code ? generateFloorToken(code, nextFloor) : ""
     return (
       <Card className="egyptian-border bg-gradient-to-b from-[#2D2416] to-[#1A1A1A] p-8 text-center">
         <div className="space-y-4">
@@ -53,15 +80,16 @@ export default function EnigmaDisplay({ floor, onEnigmaComplete }: EnigmaDisplay
               <div className="text-sm text-[#8B7355]">Token d'accès étage {nextFloor}</div>
               <div className="font-mono text-lg text-[#D4AF37]">{token}</div>
               <Button
+                feedback
                 onClick={() => navigator.clipboard.writeText(token)}
                 className="bg-[#4A90E2] hover:bg-[#3A7BC8] text-white"
               >
                 Copier le token
               </Button>
-              {gameCode && (
+              {code && (
                 <div className="pt-2 flex flex-col items-center gap-2">
                   <QrCode
-                    data={`${typeof window !== 'undefined' ? window.location.origin : ''}/game/${gameCode}?token=${token}`}
+                    data={`${typeof window !== "undefined" ? window.location.origin : ""}/game/${code}?token=${token}`}
                     alt={`QR étage ${nextFloor}`}
                   />
                   <div className="text-xs text-[#8B7355]">Scannez pour ouvrir l’étage {nextFloor}</div>
@@ -79,45 +107,41 @@ export default function EnigmaDisplay({ floor, onEnigmaComplete }: EnigmaDisplay
     const normalizedCorrect = currentEnigma.answer.toLowerCase().trim()
 
     if (normalizedAnswer === normalizedCorrect) {
-      setCompletedEnigmas([...completedEnigmas, currentEnigma.id])
-      onEnigmaComplete(currentEnigma.id)
-
-      // Show success message
       alert(`✅ Correct ! ${currentEnigma.explanation}`)
 
-      // Metrics: enregistrer durée et tentatives
-      try {
-        const storageKey = `pyramide-game-${gameCode}`
-        const raw = localStorage.getItem(storageKey)
-        const state = raw ? JSON.parse(raw) : {}
-        const st = startTimes[currentEnigma.id] || Date.now()
-        const durationSec = Math.max(0, Math.round((Date.now() - st) / 1000))
-        const attemptsCount = (attempts[currentEnigma.id] || 0) + 1
-        const entry = {
-          enigmaId: currentEnigma.id,
-          floor,
-          attempts: attemptsCount,
-          durationSec,
-          timestamp: Date.now(),
-        }
-        const nextMetrics = Array.isArray(state.metrics) ? [...state.metrics, entry] : [entry]
-        localStorage.setItem(
-          storageKey,
-          JSON.stringify({ ...state, metrics: nextMetrics })
-        )
-      } catch {}
+      const startedAt = startTimes[currentEnigma.id] || Date.now()
+      const durationSec = Math.max(0, Math.round((Date.now() - startedAt) / 1000))
+      const attemptsCount = (attempts[currentEnigma.id] || 0) + 1
+      setAttempts((prev) => ({ ...prev, [currentEnigma.id]: attemptsCount }))
+      onMetricRecorded({
+        enigmaId: currentEnigma.id,
+        floor,
+        attempts: attemptsCount,
+        durationSec,
+        timestamp: Date.now(),
+      })
+      setCompletedEnigmas((prev) => (prev.includes(currentEnigma.id) ? prev : [...prev, currentEnigma.id]))
 
-      // Move to next enigma (navigue via URL si possible)
+      if (floorEnigmas.length === 0) {
+        return
+      }
+
       if (currentEnigmaIndex < floorEnigmas.length - 1) {
         const next = floorEnigmas[currentEnigmaIndex + 1]
-        if (gameCode) {
-          const base = typeof window !== 'undefined' ? window.location.origin : ''
-          router.push(`${base}/game/${gameCode}/floor/${floor}/enigma/${next.id}?player=${encodeURIComponent(searchParams.get("player") || "Joueur")}`)
-        } else {
-          setCurrentEnigmaIndex(currentEnigmaIndex + 1)
-        }
+        setCurrentEnigmaIndex(currentEnigmaIndex + 1)
+        const params = new URLSearchParams(searchParams.toString())
+        params.set("player", playerQuery)
+        params.set("enigmaId", String(next.id))
+        router.replace(`${pathname}?${params.toString()}`, { scroll: false })
         setUserAnswer("")
         setShowHint(false)
+        setStartTimes((prev) => ({ ...prev, [next.id]: Date.now() }))
+        setAttempts((prev) => ({ ...prev, [next.id]: 0 }))
+      } else {
+        const params = new URLSearchParams(searchParams.toString())
+        params.set("player", playerQuery)
+        params.delete("enigmaId")
+        router.replace(`${pathname}?${params.toString()}`, { scroll: false })
       }
     } else {
       alert("❌ Réponse incorrecte. Réessayez !")
@@ -125,22 +149,22 @@ export default function EnigmaDisplay({ floor, onEnigmaComplete }: EnigmaDisplay
     }
   }
 
-  const progress = ((currentEnigmaIndex + 1) / floorEnigmas.length) * 100
+  const solvedCount = completedEnigmas.length
+  const totalEnigmas = floorEnigmas.length
+  const progress = totalEnigmas > 0 ? (solvedCount / totalEnigmas) * 100 : 0
 
   return (
     <div className="space-y-4">
-      {/* Progress Bar */}
       <Card className="bg-[#2D2416] border-[#8B7355] p-4">
         <div className="flex justify-between items-center mb-2">
           <span className="text-sm text-[#C2B280]">
-            Énigme {currentEnigmaIndex + 1} / {floorEnigmas.length}
+            Énigmes résolues {solvedCount} / {totalEnigmas}
           </span>
           <span className="text-sm text-[#D4AF37] font-bold">{Math.round(progress)}%</span>
         </div>
         <Progress value={progress} className="h-2" />
       </Card>
 
-      {/* Enigma Card */}
       <Card className="egyptian-border bg-gradient-to-b from-[#2D2416] to-[#1A1A1A] p-8 space-y-6">
         <div className="text-center space-y-4">
           <div className="text-6xl">{currentEnigma.icon}</div>
@@ -162,6 +186,7 @@ export default function EnigmaDisplay({ floor, onEnigmaComplete }: EnigmaDisplay
 
           <div className="flex gap-3">
             <Button
+              feedback
               onClick={handleSubmit}
               disabled={!userAnswer}
               className="flex-1 h-12 bg-[#D4AF37] hover:bg-[#B8941F] text-[#1A1A1A] font-bold text-lg"
@@ -170,6 +195,7 @@ export default function EnigmaDisplay({ floor, onEnigmaComplete }: EnigmaDisplay
             </Button>
 
             <Button
+              feedback
               onClick={() => setShowHint(!showHint)}
               variant="outline"
               className="h-12 border-[#4A90E2] text-[#4A90E2] hover:bg-[#4A90E2]/10"

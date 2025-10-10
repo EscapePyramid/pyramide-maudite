@@ -1,32 +1,62 @@
 "use client"
 
-import { useState, useEffect, use } from "react"
-import { useSearchParams } from "next/navigation"
+import { use, useCallback, useEffect, useMemo, useState } from "react"
+import Link from "next/link"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { generateFloorToken } from "@/lib/utils"
 import GameTimer from "@/components/game-timer"
 import FloorSelector from "@/components/floor-selector"
 import EnigmaDisplay from "@/components/enigma-display"
 import PlayerList from "@/components/player-list"
 import ProgressTracker from "@/components/progress-tracker"
-import MetricsDashboard from "@/components/metrics-dashboard"
+import MetricsDashboard, { type EnigmaMetric } from "@/components/metrics-dashboard"
+import PhysicalGuidance from "@/components/physical-guidance"
+import { Card } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { loadMetrics, persistMetrics } from "@/lib/api/enigmas"
+
+type StoredPlayer = {
+  id: string
+  name: string
+  score: number
+  online: boolean
+}
+
+const mergeFloors = (...lists: number[][]): number[] => {
+  const flat = lists
+    .flat()
+    .map((value) => Number(value))
+    .filter((value) => Number.isInteger(value) && value > 0)
+  return Array.from(new Set(flat)).sort((a, b) => a - b)
+}
 
 export default function GamePage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params)
   const searchParams = useSearchParams()
+  const router = useRouter()
+  const pathname = usePathname()
   const playerName = searchParams.get("player") || "Joueur"
   const tokenParam = searchParams.get("token") || ""
+  const floorParam = searchParams.get("floor")
 
-  const [currentFloor, setCurrentFloor] = useState(0)
-  const [unlockedFloors, setUnlockedFloors] = useState([1])
-  const [timeRemaining, setTimeRemaining] = useState(40 * 60) // 40 minutes en secondes
+  const [currentFloor, setCurrentFloor] = useState(1)
+  const [unlockedFloors, setUnlockedFloors] = useState<number[]>([1])
+  const [tokenUnlockedFloors, setTokenUnlockedFloors] = useState<number[]>([])
+  const [timeRemaining, setTimeRemaining] = useState(40 * 60)
   const [gameStarted, setGameStarted] = useState(false)
-  const [players, setPlayers] = useState([{ id: "1", name: playerName, score: 0, online: true }])
-  const [metrics, setMetrics] = useState<any[]>([])
+  const [players, setPlayers] = useState<StoredPlayer[]>([
+    { id: "1", name: playerName, score: 0, online: true },
+  ])
+  const [metrics, setMetrics] = useState<EnigmaMetric[]>([])
 
-  // Clé de stockage locale par code de partie
   const storageKey = `pyramide-game-${code}`
+  const tokenProvided = tokenUnlockedFloors.includes(currentFloor)
 
-  // Chargement initial de l'état depuis localStorage (reprise après incident)
+  const registerTokenForFloor = useCallback((floorNumber: number) => {
+    setTokenUnlockedFloors((prev) => mergeFloors(prev, [floorNumber]))
+    setUnlockedFloors((prev) => mergeFloors(prev, [floorNumber]))
+  }, [])
+
   useEffect(() => {
     if (!code) return
     try {
@@ -36,33 +66,31 @@ export default function GamePage({ params }: { params: Promise<{ code: string }>
       if (typeof parsed !== "object" || parsed === null) return
 
       if (typeof parsed.currentFloor === "number") setCurrentFloor(parsed.currentFloor)
-      if (Array.isArray(parsed.unlockedFloors)) setUnlockedFloors(parsed.unlockedFloors)
+      if (Array.isArray(parsed.unlockedFloors)) setUnlockedFloors(mergeFloors(parsed.unlockedFloors, [1]))
+      if (Array.isArray(parsed.tokenUnlockedFloors)) {
+        setTokenUnlockedFloors(mergeFloors(parsed.tokenUnlockedFloors))
+      }
       if (typeof parsed.timeRemaining === "number") setTimeRemaining(parsed.timeRemaining)
       if (typeof parsed.gameStarted === "boolean") setGameStarted(parsed.gameStarted)
       if (Array.isArray(parsed.players)) setPlayers(parsed.players)
-    } catch (e) {
-      // Ignore erreurs de parsing/accès
+    } catch {
+      // ignore parsing errors
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code])
+  }, [code, storageKey])
 
-  // S'assurer que le joueur courant est présent dans la liste des joueurs
   useEffect(() => {
     setPlayers((prev) => {
-      const exists = prev.some((p) => p.name === playerName)
-      if (exists) return prev
-      const newPlayer = { id: String(Date.now()), name: playerName, score: 0, online: true }
-      return [...prev, newPlayer]
+      if (prev.some((p) => p.name === playerName)) return prev
+      return [...prev, { id: String(Date.now()), name: playerName, score: 0, online: true }]
     })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playerName])
 
-  // Sauvegarde automatique de l'état de la partie
   useEffect(() => {
     if (!code) return
     const stateToSave = {
       currentFloor,
       unlockedFloors,
+      tokenUnlockedFloors,
       timeRemaining,
       gameStarted,
       players,
@@ -70,84 +98,99 @@ export default function GamePage({ params }: { params: Promise<{ code: string }>
     }
     try {
       localStorage.setItem(storageKey, JSON.stringify(stateToSave))
-    } catch (e) {
-      // Ignore quotas/erreurs d'écriture
+      persistMetrics(code, metrics)
+    } catch {
+      // ignore quota issues
     }
-  }, [code, currentFloor, unlockedFloors, timeRemaining, gameStarted, players, metrics])
+  }, [
+    code,
+    storageKey,
+    currentFloor,
+    unlockedFloors,
+    tokenUnlockedFloors,
+    timeRemaining,
+    gameStarted,
+    players,
+    metrics,
+  ])
 
-  // Déverrouillage automatique via token d'URL (ex: ?token=F2-ABCDEF pour l'étage 2)
   useEffect(() => {
     if (!tokenParam) return
-    const match = tokenParam.match(/^F(\d+)-([A-Z0-9]{6})$/)
+    const match = tokenParam.match(/^F(\d+)-([A-Z0-9]+)/)
     if (!match) return
     const floor = Number(match[1])
     const expected = generateFloorToken(code, floor)
-    if (tokenParam === expected) {
-      if (!unlockedFloors.includes(floor)) {
-        setUnlockedFloors((prev) => [...prev, floor])
-      }
+    if (tokenParam.toUpperCase() === expected.toUpperCase()) {
+      registerTokenForFloor(floor)
       setCurrentFloor(floor)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tokenParam, code])
+  }, [tokenParam, code, registerTokenForFloor])
 
-  // Charger métriques si présentes
+  useEffect(() => {
+    if (!floorParam) return
+    const parsed = Number(floorParam)
+    if (!Number.isInteger(parsed)) return
+    if (unlockedFloors.includes(parsed)) {
+      setCurrentFloor(parsed)
+    }
+  }, [floorParam, unlockedFloors])
+
   useEffect(() => {
     if (!code) return
-    try {
-      const raw = localStorage.getItem(storageKey)
-      if (!raw) return
-      const parsed = JSON.parse(raw)
-      if (Array.isArray(parsed?.metrics)) setMetrics(parsed.metrics)
-    } catch {}
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const stored = loadMetrics(code)
+    if (Array.isArray(stored)) {
+      setMetrics(stored)
+    }
   }, [code])
 
-  // Ecoute stockage local pour mises à jour metrics faites par enfants
   useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if (e.key !== storageKey) return
+    const handler = (event: StorageEvent) => {
+      if (event.key !== storageKey) return
       try {
-        const parsed = e.newValue ? JSON.parse(e.newValue) : null
+        const parsed = event.newValue ? JSON.parse(event.newValue) : null
         if (Array.isArray(parsed?.metrics)) setMetrics(parsed.metrics)
-      } catch {}
+      } catch {
+        // ignore
+      }
     }
-    window.addEventListener("storage", onStorage)
-    return () => window.removeEventListener("storage", onStorage)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    window.addEventListener("storage", handler)
+    return () => window.removeEventListener("storage", handler)
   }, [storageKey])
 
   useEffect(() => {
     if (!gameStarted) return
-
     const timer = setInterval(() => {
-      setTimeRemaining((prev) => {
-        if (prev <= 0) {
-          clearInterval(timer)
-          return 0
-        }
-        return prev - 1
-      })
+      setTimeRemaining((prev) => (prev > 0 ? prev - 1 : 0))
     }, 1000)
-
     return () => clearInterval(timer)
   }, [gameStarted])
 
   const handleFloorUnlock = (floorNumber: number) => {
-    if (!unlockedFloors.includes(floorNumber)) {
-      setUnlockedFloors([...unlockedFloors, floorNumber])
-    }
+    registerTokenForFloor(floorNumber)
   }
 
-  const handleEnigmaComplete = (enigmaId: number) => {
-    console.log("[v0] Enigma completed:", enigmaId)
-    // TODO: Update score and progress via Django API
+  const handleMetricRecorded = (metric: EnigmaMetric) => {
+    setMetrics((prev) => {
+      const next = [...prev, metric]
+      persistMetrics(code, next)
+      return next
+    })
   }
+
+  const progressFloors = useMemo(() => mergeFloors(unlockedFloors, [1]), [unlockedFloors])
+
+  useEffect(() => {
+    const params = new URLSearchParams(searchParams.toString())
+    if (params.get("floor") !== String(currentFloor)) {
+      params.set("floor", String(currentFloor))
+      if (!params.has("player")) params.set("player", playerName)
+      router.replace(`${pathname}?${params.toString()}`, { scroll: false })
+    }
+  }, [currentFloor, playerName, pathname, router, searchParams])
 
   return (
     <div className="min-h-screen p-4 sand-texture">
       <div className="max-w-7xl mx-auto space-y-4">
-        {/* Header avec Timer et Code */}
         <div className="flex flex-col md:flex-row justify-between items-center gap-4 bg-[#1A1A1A]/80 p-4 rounded-lg egyptian-border">
           <div className="flex items-center gap-4">
             <h1 className="text-2xl font-bold text-[#D4AF37]">🏛️ LA PYRAMIDE MAUDITE</h1>
@@ -155,18 +198,15 @@ export default function GamePage({ params }: { params: Promise<{ code: string }>
               Code: <span className="font-mono text-[#D4AF37] text-lg">{code}</span>
             </div>
           </div>
-
           <GameTimer timeRemaining={timeRemaining} totalTime={40 * 60} />
         </div>
 
         <div className="grid lg:grid-cols-4 gap-4">
-          {/* Sidebar gauche */}
           <div className="lg:col-span-1 space-y-4">
             <PlayerList players={players} />
-            <ProgressTracker currentFloor={currentFloor} unlockedFloors={unlockedFloors} />
+            <ProgressTracker currentFloor={currentFloor} unlockedFloors={progressFloors} />
           </div>
 
-          {/* Zone de jeu principale */}
           <div className="lg:col-span-3 space-y-4">
             {!gameStarted ? (
               <div className="bg-[#2D2416] p-8 rounded-lg egyptian-border text-center space-y-6">
@@ -186,13 +226,44 @@ export default function GamePage({ params }: { params: Promise<{ code: string }>
               <>
                 <FloorSelector
                   currentFloor={currentFloor}
-                  unlockedFloors={unlockedFloors}
+                  unlockedFloors={progressFloors}
                   onFloorChange={setCurrentFloor}
                   onFloorUnlock={handleFloorUnlock}
                 />
 
-                <EnigmaDisplay floor={currentFloor} onEnigmaComplete={handleEnigmaComplete} />
+                <PhysicalGuidance
+                  currentFloor={currentFloor}
+                  unlockedFloors={progressFloors}
+                  tokenProvided={tokenProvided}
+                />
+
+                {tokenProvided ? (
+                  <EnigmaDisplay code={code} floor={currentFloor} onMetricRecorded={handleMetricRecorded} />
+                ) : (
+                  <Card className="bg-[#2D2416] border-[#8B7355] p-6 text-center space-y-3">
+                    <div className="text-3xl">🔒</div>
+                    <h3 className="text-xl font-bold text-[#D4AF37]">Étape verrouillée</h3>
+                    <p className="text-sm text-[#C2B280] max-w-xl mx-auto">
+                      Scannez la dalle gravée pour révéler l'énigme de cet étage. Tant que le token n’a pas été validé,
+                      la chambre reste scellée.
+                    </p>
+                  </Card>
+                )}
+
                 <MetricsDashboard metrics={metrics} />
+
+                {tokenUnlockedFloors.length >= 3 && (
+                  <div className="flex justify-end">
+                    <Link
+                      href={`/game/${code}/summary?player=${encodeURIComponent(playerName)}`}
+                      className="inline-flex"
+                    >
+                      <Button variant="outline" feedback className="border-[#D4AF37] text-[#D4AF37]">
+                        📄 Voir le récapitulatif
+                      </Button>
+                    </Link>
+                  </div>
+                )}
               </>
             )}
           </div>

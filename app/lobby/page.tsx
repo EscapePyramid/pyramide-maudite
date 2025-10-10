@@ -1,11 +1,13 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { toast } from "@/hooks/use-toast"
+import { createGame, joinGame } from "@/lib/api/sessions"
 
 export default function LobbyPage() {
   const router = useRouter()
@@ -13,20 +15,81 @@ export default function LobbyPage() {
   const [playerName, setPlayerName] = useState("")
   const [isCreating, setIsCreating] = useState(false)
 
-  const createGame = async () => {
-    setIsCreating(true)
-    // TODO: API call to Django backend to create game
-    const newGameCode = Math.random().toString(36).substring(2, 8).toUpperCase()
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const stored = window.localStorage.getItem("pyramide-player-name")
+    if (stored) setPlayerName(stored)
+  }, [])
 
-    // Simulate API call
-    setTimeout(() => {
-      router.push(`/game/${newGameCode}?player=${encodeURIComponent(playerName)}`)
-    }, 1000)
+  const updatePlayerName = (value: string) => {
+    setPlayerName(value)
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("pyramide-player-name", value)
+    }
   }
 
-  const joinGame = () => {
-    if (gameCode && playerName) {
-      router.push(`/game/${gameCode}?player=${encodeURIComponent(playerName)}`)
+  const offlineFallback = (code: string, name: string, message: string) => {
+    toast({ title: "Mode local", description: message })
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(`pyramide-joined-${code}-${name.toLowerCase()}`, "1")
+    }
+    router.push(`/game/${code}?player=${encodeURIComponent(name)}`)
+  }
+
+  const handleCreateGame = async () => {
+    const trimmed = playerName.trim()
+    if (!trimmed) return
+    setIsCreating(true)
+    const pending = toast({
+      title: "Connexion au serveur…",
+      description: "Nous préparons la pyramide pour votre équipe.",
+    })
+    try {
+      const { gameCode } = await createGame(40 * 60)
+      await joinGame(gameCode, trimmed)
+      pending.dismiss()
+      toast({
+        title: "Partie créée",
+        description: `Code ${gameCode} partagé avec l'équipe.`,
+      })
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(`pyramide-joined-${gameCode}-${trimmed.toLowerCase()}`, "1")
+      }
+      router.push(`/game/${gameCode}?player=${encodeURIComponent(trimmed)}`)
+    } catch (error: unknown) {
+      pending.dismiss()
+      const message = error instanceof Error ? error.message : "Serveur injoignable."
+      const fallbackCode = Math.random().toString(36).substring(2, 8).toUpperCase()
+      offlineFallback(
+        fallbackCode,
+        trimmed,
+        `${message} — partie locale ${fallbackCode} initialisée.`,
+      )
+    } finally {
+      setIsCreating(false)
+    }
+  }
+
+  const handleJoinGame = async () => {
+    const trimmed = playerName.trim()
+    const code = gameCode.trim()
+    if (!code || !trimmed) return
+
+    const pending = toast({
+      title: "Connexion à la partie…",
+      description: `Nous tentons d'ouvrir le salon ${code}.`,
+    })
+    try {
+      await joinGame(code, trimmed)
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(`pyramide-joined-${code}-${trimmed.toLowerCase()}`, "1")
+      }
+      pending.dismiss()
+      router.push(`/game/${code}?player=${encodeURIComponent(trimmed)}`)
+    } catch (error: unknown) {
+      pending.dismiss()
+      const message = error instanceof Error ? error.message : "Serveur injoignable."
+      offlineFallback(code, trimmed, `${message} — passage en mode local.`)
     }
   }
 
@@ -39,7 +102,6 @@ export default function LobbyPage() {
         </div>
 
         <div className="grid md:grid-cols-2 gap-6">
-          {/* Créer une partie */}
           <Card className="egyptian-border bg-gradient-to-b from-[#2D2416] to-[#1A1A1A] p-6 space-y-4">
             <div className="text-center space-y-2">
               <div className="text-4xl">✨</div>
@@ -55,22 +117,17 @@ export default function LobbyPage() {
                   id="create-name"
                   placeholder="Entrez votre nom"
                   value={playerName}
-                  onChange={(e) => setPlayerName(e.target.value)}
+                  onChange={(e) => updatePlayerName(e.target.value)}
                   className="bg-[#1A1A1A] border-[#8B7355] text-[#F5E6D3]"
                 />
               </div>
 
-              <Button
-                onClick={createGame}
-                disabled={!playerName || isCreating}
-                className="w-full bg-[#D4AF37] hover:bg-[#B8941F] text-[#1A1A1A] font-bold"
-              >
+              <Button feedback onClick={handleCreateGame} disabled={!playerName.trim() || isCreating} className="w-full bg-[#D4AF37] hover:bg-[#B8941F] text-[#1A1A1A] font-bold">
                 {isCreating ? "⏳ Création..." : "🎮 Créer la partie"}
               </Button>
             </div>
           </Card>
 
-          {/* Rejoindre une partie */}
           <Card className="egyptian-border bg-gradient-to-b from-[#2D2416] to-[#1A1A1A] p-6 space-y-4">
             <div className="text-center space-y-2">
               <div className="text-4xl">🤝</div>
@@ -86,7 +143,7 @@ export default function LobbyPage() {
                   id="join-name"
                   placeholder="Entrez votre nom"
                   value={playerName}
-                  onChange={(e) => setPlayerName(e.target.value)}
+                  onChange={(e) => updatePlayerName(e.target.value)}
                   className="bg-[#1A1A1A] border-[#8B7355] text-[#F5E6D3]"
                 />
               </div>
@@ -106,8 +163,9 @@ export default function LobbyPage() {
               </div>
 
               <Button
-                onClick={joinGame}
-                disabled={!gameCode || !playerName}
+                feedback
+                onClick={handleJoinGame}
+                disabled={!gameCode.trim() || !playerName.trim()}
                 className="w-full bg-[#4A90E2] hover:bg-[#3A7BC8] text-white font-bold"
               >
                 🚪 Rejoindre
@@ -117,7 +175,7 @@ export default function LobbyPage() {
         </div>
 
         <div className="text-center">
-          <Button variant="ghost" onClick={() => router.push("/")} className="text-[#8B7355] hover:text-[#D4AF37]">
+          <Button feedback variant="ghost" onClick={() => router.push("/")} className="text-[#8B7355] hover:text-[#D4AF37]">
             ← Retour à l'accueil
           </Button>
         </div>

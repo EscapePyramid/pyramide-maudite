@@ -2,18 +2,20 @@
 
 import { Suspense, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
+import Link from "next/link"
+import { generateFloorToken } from "@/lib/utils"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import Link from "next/link"
 
 export const dynamic = "force-dynamic"
 
 function QrAccessContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const floor = Number(searchParams.get("floor") ?? "1")
-  const token = searchParams.get("token") ?? "TRONE"
+  const rawFloor = Number(searchParams.get("floor") ?? "1")
+  const floor = Number.isFinite(rawFloor) && rawFloor > 0 ? Math.floor(rawFloor) : 1
+  const canonicalToken = generateFloorToken("", floor)
   const [code, setCode] = useState("")
   const [player, setPlayer] = useState("")
 
@@ -22,7 +24,9 @@ function QrAccessContent() {
     const trimmedCode = code.trim().toUpperCase()
     if (!trimmedCode) return
     const trimmedPlayer = player.trim() || "Joueur"
-    router.push(`/game/${trimmedCode}?player=${encodeURIComponent(trimmedPlayer)}&floor=${floor}&token=${token}`)
+    router.push(
+      `/game/${trimmedCode}?player=${encodeURIComponent(trimmedPlayer)}&floor=${floor}&token=${canonicalToken}`,
+    )
   }
 
   return (

@@ -12,5 +12,6 @@ export const STATIC_FLOOR_TOKENS: Record<number, string> = {
 }
 
 export function generateFloorToken(_gameCode: string, floor: number): string {
-  return STATIC_FLOOR_TOKENS[floor] ?? `ETAGE-${floor}`
+  const suffix = STATIC_FLOOR_TOKENS[floor] ?? `ETAGE-${floor}`
+  return `F${floor}-${suffix.toUpperCase()}`
 }

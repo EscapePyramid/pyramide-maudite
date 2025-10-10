@@ -6,7 +6,7 @@ Cette mise à jour consolide tout le travail réalisé depuis `ff7328f` (branche
 ## 🎯 Objectifs atteints
 
 ### Verrouillage physique des étages
-- QR tokens désormais **figés** (`TRONE`, `HORUS`, `ROSETTE`) pour graver sur les jetons bois.
+- QR tokens désormais **figés** (`F1-TRONE`, `F2-HORUS`, `F3-ROSETTE`) pour graver sur les dalles physiques.
 - Nouveau suivi `tokenUnlockedFloors` : impossible d’afficher une énigme tant que la dalle correspondante n’a pas été scannée.
 - Composant `PhysicalGuidance` pour guider les joueurs/animateurs avec un message plateau dynamique (étage verrouillé, token demandé, token reconnu).
 
@@ -17,10 +17,8 @@ Cette mise à jour consolide tout le travail réalisé depuis `ff7328f` (branche
 - Sauvegarde locale enrichie : état complet + cache des tokens scannés + métriques pour reprise à chaud.
 
 ### Outils animateurs
-- `/qr` possède un mode « Animateur » avec :
-  - Liens fixes pour chaque étage.
-  - Liens directs pour chaque énigme.
-  - Export `.txt` regroupant tous les hyperliens à graver ou partager.
+- Les dalles physiques renvoient vers `/qr/access?floor=N`, l’animateur n’a qu’à saisir le code de partie.
+- Token affiché à l’écran (et copiable) une fois l’étage terminé pour guider vers la dalle suivante.
 
 ### Lobby & retour utilisateur
 - Toaster global (`<Toaster />` dans `app/layout.tsx`).
@@ -51,13 +49,13 @@ python manage.py runserver 0.0.0.0:8000
 ```
 
 ## 🔑 QR tokens à graver
-| Étape | Token fixe | Hyperlien type (remplacer `CODE`) |
-|-------|------------|-----------------------------------|
-| 1     | `TRONE`    | `https://<host>/game/CODE?player=&floor=1&token=TRONE` |
-| 2     | `HORUS`    | `https://<host>/game/CODE?player=&floor=2&token=HORUS` |
-| 3     | `ROSETTE`  | `https://<host>/game/CODE?player=&floor=3&token=ROSETTE` |
+| Étape | Token fixe | QR à imprimer |
+|-------|------------|---------------|
+| 1     | `F1-TRONE` | `https://<host>/qr/access?floor=1` |
+| 2     | `F2-HORUS` | `https://<host>/qr/access?floor=2` |
+| 3     | `F3-ROSETTE` | `https://<host>/qr/access?floor=3` |
 
-Le mode Animateur dans `/qr` permet d’exporter toutes ces URL (ainsi que celles des énigmes).
+Chaque QR est invariant : il redirige vers une page demandant le code de partie, puis transmet automatiquement le token (`F{N}-…`) à l’écran de jeu.
 
 ## ✅ Tests rapides
 ```bash
